@@ -2399,7 +2399,8 @@ viewport.addEventListener('drop', (e) => {
 
 // ================= ボード =================
 // タブのドラッグ並べ替え: つかんで横に動かすと差し込み位置の縦線が出て、離すと並べ替わる(moveBoard と同じく順序を保存)。
-// クリック(切替)・ダブルクリック(名前変更)・右クリックは従来どおり。4px 動くまではドラッグにしない
+// クリック(切替)・ダブルクリック(名前変更)・右クリックは従来どおり。4px 動くまではドラッグにしない。
+// 4px 以上動いても、並びが変わらない位置で離したらクリックと同じ(そのタブへ切替)。押す手が少しぶれただけで切替が効かなくなるのを防ぐ
 let tabDrop = null; // 差し込み位置の縦線
 let tabDragJustEnded = false; // ドラッグ直後の click で切り替えないため
 function tabDropLine() {
@@ -2447,7 +2448,7 @@ function startTabDrag(tab, i, e) {
     if (tabDrop) tabDrop.style.display = 'none';
     tabDragJustEnded = true;
     setTimeout(() => { tabDragJustEnded = false; }, 0);
-    if (target === i) return;
+    if (target === i) { if (i !== cur) switchBoard(i); return; } // 動かさずに離した = クリック扱い(直後の click は上のフラグで捨てるのでここで切り替える)
     const curBoard = boards[cur];
     const [bd] = boards.splice(i, 1);
     boards.splice(target, 0, bd);

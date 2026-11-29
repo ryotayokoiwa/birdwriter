@@ -34,19 +34,8 @@
   --shadow-tab: 0 1px 2px rgba(28, 30, 38, .08);
   --shadow-badge: 0 2px 6px rgba(28, 30, 38, .2);
 
-  /* 色ラベル（システムカラー系。淡い色は輪郭をぼかすので、濃く小さく使う） */
-  --label-sky: #3B82F6;
-  --label-coral: #F0605A;
-  --label-mint: #34B27B;
-  --label-lemon: #F5C542;
-  --ring-sky: #2563EB;
-  --ring-coral: #D6453D;
-  --ring-mint: #279A66;
-  --ring-lemon: #D9A72B;
-  --wash-sky: color-mix(in oklab, #FAFBFC 88%, #3B82F6 12%);
-  --wash-coral: color-mix(in oklab, #FAFBFC 88%, #F0605A 12%);
-  --wash-mint: color-mix(in oklab, #FAFBFC 88%, #34B27B 12%);
-  --wash-lemon: color-mix(in oklab, #FAFBFC 88%, #F5C542 12%);
+  /* 検索一致のハイライト色 */
+  --search-hl: #F5C542;
 
   --font-ui: 'Zen Kaku Gothic New', 'Hiragino Kaku Gothic ProN', 'Hiragino Sans', 'Yu Gothic UI', 'Meiryo', sans-serif;
   --font-body: 'Noto Serif JP', 'Hiragino Mincho ProN', 'Yu Mincho', 'MS PMincho', serif;
@@ -84,18 +73,7 @@
   --shadow-tab: none;
   --shadow-badge: 0 2px 6px rgba(0, 0, 0, .4);
 
-  --label-sky: #5A9CFF;
-  --label-coral: #FF7A76;
-  --label-mint: #4FCB8C;
-  --label-lemon: #F7CF5A;
-  --ring-sky: #7DB3FF;
-  --ring-coral: #FF948F;
-  --ring-mint: #6ED9A3;
-  --ring-lemon: #FFDB7A;
-  --wash-sky: color-mix(in oklab, #252629 87%, #5A9CFF 13%);
-  --wash-coral: color-mix(in oklab, #252629 87%, #FF7A76 13%);
-  --wash-mint: color-mix(in oklab, #252629 87%, #4FCB8C 13%);
-  --wash-lemon: color-mix(in oklab, #252629 87%, #F7CF5A 13%);
+  --search-hl: #F7CF5A;
 }
 
 /* ============ base ============ */
@@ -262,15 +240,11 @@ body.tab-dragging { cursor: grabbing; user-select: none; -webkit-user-select: no
   --padl: 20px;
   transition: background-color .2s;
 }
-.box.labeled { --padl: 22px; }
 .box.vertical { --padl: 24px; }
-.box.vertical.labeled { --padl: 26px; }
 .box.selected { box-shadow: var(--shadow-box-sel); }
 /* 選択インジケータ: 枠で囲わず、箱をごく薄く選択色で染める + 右上の小さなドット(2026-11-08、複数選択で見分けやすく。試作 docs/design/selection-mock.html の②→候補 C)
    編集中の箱は染めない(書いている最中に文字の背景が変わる違和感をなくす。キャレットと右上の ⤢ で見失わない) */
-#viewport .box.selected:not(.editing),
-#viewport.overview .box[data-color].selected:not(.editing),
-:root[data-labels="pattern"] #viewport.overview .box[data-color].selected:not(.editing) { /* 俯瞰時の色ラベルの wash / 模様モードの card-bg より優先 */
+#viewport .box.selected:not(.editing) {
   background: color-mix(in oklab, var(--selection) var(--sel-tint), var(--card-bg));
 }
 .box.selected::after {
@@ -280,48 +254,6 @@ body.tab-dragging { cursor: grabbing; user-select: none; -webkit-user-select: no
   pointer-events: none;
 }
 .box.connect-from { outline: 1.5px dashed var(--selection); outline-offset: 3px; }
-
-.box .stripe {
-  display: none;
-  position: absolute; left: 0; top: 10px; bottom: 10px;
-  width: 5px; border-radius: 3px;
-  pointer-events: none;
-}
-.box.labeled .stripe { display: block; }
-.box[data-color="sky"] .stripe { background: var(--label-sky); }
-.box[data-color="coral"] .stripe { background: var(--label-coral); }
-.box[data-color="mint"] .stripe { background: var(--label-mint); }
-.box[data-color="lemon"] .stripe { background: var(--label-lemon); }
-
-/* 俯瞰ワッシュ: 低ズーム時、ラベル付きボックスだけ紙面に薄い色 */
-#viewport.overview .box[data-color="sky"] { background: var(--wash-sky); }
-#viewport.overview .box[data-color="coral"] { background: var(--wash-coral); }
-#viewport.overview .box[data-color="mint"] { background: var(--wash-mint); }
-#viewport.overview .box[data-color="lemon"] { background: var(--wash-lemon); }
-
-/* ============ ラベル＝模様（既定） ============
-   4色の代わりに、文字色（--ink）で描く4つの柄: 縞(sky)・べた(coral)・水玉(mint)・斜線(lemon)。
-   帯の幅と柄のピッチは 1/ズーム（--inv, world に設定済み）を掛けて画面上で一定に保つ。
-   帯の幅はワールド座標で 48px を上限にする（約17%までは画面上8pxのまま、それ以下では細くなる。
-   低ズームでは本文が読めないので、帯が余白を越えて本文の頭に重なっても支障はない）。
-   --padl はズームに依存させない（依存させると自動サイズの計測がズームごとに変わってしまう）。
-   俯瞰で箱の地に模様を敷く案は試したが、うるさいので採用しない（2026-09-06）。 */
-:root[data-labels="pattern"] .box.labeled { --padl: 26px; }
-:root[data-labels="pattern"] .box .stripe {
-  width: min(calc(8px * var(--inv, 1)), 48px);
-  border-radius: min(calc(3px * var(--inv, 1)), 18px);
-  --pt: calc(5px * var(--inv, 1));   /* 柄のピッチ */
-  --pl: calc(2px * var(--inv, 1));   /* 縞の線幅 */
-  --pd: calc(1.2px * var(--inv, 1)); /* 水玉の半径 */
-  --ph: calc(1.6px * var(--inv, 1)); /* 斜線の線幅 */
-}
-:root[data-labels="pattern"] .box[data-color="sky"] .stripe   { background: repeating-linear-gradient(180deg, var(--ink) 0 var(--pl), transparent var(--pl) var(--pt)); }
-:root[data-labels="pattern"] .box[data-color="coral"] .stripe { background: var(--ink); }
-:root[data-labels="pattern"] .box[data-color="mint"] .stripe  { background: radial-gradient(circle, var(--ink) var(--pd), transparent calc(var(--pd) + 0.4px * var(--inv, 1))) 0 0 / var(--pt) var(--pt); }
-:root[data-labels="pattern"] .box[data-color="lemon"] .stripe { background: repeating-linear-gradient(45deg, var(--ink) 0 var(--ph), transparent var(--ph) calc(var(--pt) * 1.04)); }
-
-/* 俯瞰（30%未満）: 模様モードでは色の wash を使わない（箱は紙色のまま。識別は帯が担う） */
-:root[data-labels="pattern"] #viewport.overview .box[data-color] { background: var(--card-bg); }
 
 /* 先頭: 縮小したとき本文の冒頭(1 行目 / 20 字)を読める大きさで出す(「題」の後継。docs/design/head-mock.html)。
    大きさは --inv(1/ズーム)で補正、表示は --lod(45% 以上 0 / 35% 以下 1 / 間はフェード。world に設定)。
@@ -344,13 +276,11 @@ body.tab-dragging { cursor: grabbing; user-select: none; -webkit-user-select: no
   pointer-events: none;
   z-index: 1;
 }
-.box.labeled .head { left: calc(min(8px * var(--inv, 1), 48px) + 8px); max-width: calc(100% - 16px - min(8px * var(--inv, 1), 48px)); }
 .box.vertical .head {
   left: auto; right: 6px; top: 10px;
   max-width: none; max-height: calc(100% - 20px);
   writing-mode: vertical-rl;
 }
-.box.vertical.labeled .head { right: 6px; }
 .box.editing .head, #viewport.focusing .box .head, #viewport.noheads .box .head { display: none; }
 
 /* 下の余白は字数カウンター(.count)の居場所。自動サイズだと高さが内容ぴったりに
@@ -463,34 +393,6 @@ body.tab-dragging { cursor: grabbing; user-select: none; -webkit-user-select: no
 #toolbar:not(.multi) #tbArrange { display: none; }
 #toolbar:not(.multi) #tbMerge { display: none; }
 #tbCount { font-size: 11px; color: var(--ink-muted); padding: 0 8px; white-space: nowrap; }
-.swatches { display: flex; gap: 5px; padding: 0 4px; align-items: center; }
-.sw {
-  width: 12px; height: 12px; border-radius: 50%;
-  border: none; padding: 0; cursor: pointer;
-  transition: transform .1s;
-}
-.sw:hover { transform: scale(1.2); }
-.sw[data-c="none"] {
-  background: var(--card-bg);
-  border: 1px solid var(--dot-grid);
-  position: relative; overflow: hidden;
-}
-.sw[data-c="none"]::after {
-  content: ""; position: absolute; left: -2px; top: 5px;
-  width: 16px; height: 1px; background: var(--dot-grid);
-  transform: rotate(-45deg);
-}
-.sw[data-c="sky"] { background: var(--label-sky); --ring: var(--ring-sky); }
-.sw[data-c="coral"] { background: var(--label-coral); --ring: var(--ring-coral); }
-.sw[data-c="mint"] { background: var(--label-mint); --ring: var(--ring-mint); }
-.sw[data-c="lemon"] { background: var(--label-lemon); --ring: var(--ring-lemon); }
-.sw.on { box-shadow: 0 0 0 2px var(--card-bg), 0 0 0 3.5px var(--ring, var(--ink-faint)); }
-/* 模様モードのスウォッチ: 4つの柄を文字色で。選択中のリングは唯一の色＝選択色 */
-:root[data-labels="pattern"] .sw[data-c]:not([data-c="none"]) { border: 1px solid var(--hairline); --ring: var(--selection); }
-:root[data-labels="pattern"] .sw[data-c="sky"]   { background: repeating-linear-gradient(180deg, var(--ink) 0 1.5px, var(--card-bg) 1.5px 3.5px); }
-:root[data-labels="pattern"] .sw[data-c="coral"] { background: var(--ink); }
-:root[data-labels="pattern"] .sw[data-c="mint"]  { background: radial-gradient(circle, var(--ink) .9px, transparent 1.25px) 0 0 / 3.5px 3.5px, var(--card-bg); }
-:root[data-labels="pattern"] .sw[data-c="lemon"] { background: repeating-linear-gradient(45deg, var(--ink) 0 1.2px, var(--card-bg) 1.2px 3.6px); }
 
 /* ============ メニュー ============ */
 #menu {
@@ -627,7 +529,7 @@ body.tab-dragging { cursor: grabbing; user-select: none; -webkit-user-select: no
 }
 /* 本文中の検索一致ハイライト(CSS Custom Highlight API 対応環境のみ) */
 ::highlight(bw-search) {
-  background-color: color-mix(in oklab, var(--label-lemon) 60%, transparent);
+  background-color: color-mix(in oklab, var(--search-hl) 60%, transparent);
   color: var(--ink);
 }
 #searchResults mark {

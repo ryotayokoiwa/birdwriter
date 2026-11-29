@@ -76,7 +76,6 @@ const STR = {
     gridShow: '格子を表示',
     headShow: '縮小しても先頭を表示',
     themeLabel: 'テーマ', themeLight: 'ライト', themeDark: 'ダーク', themeSystem: 'システム連動',
-    labelStyleLabel: 'ラベルの表示', labelPattern: '模様（縞・べた・水玉・斜線）', labelColor: '色',
     langLabel: '言語 / Language',
     noTarget: 'リンク先がありません（＋でボード追加）',
     unlink: 'リンクを解除',
@@ -235,7 +234,6 @@ const STR = {
     gridShow: 'Show grid',
     headShow: 'Show first line when zoomed out',
     themeLabel: 'Theme', themeLight: 'Light', themeDark: 'Dark', themeSystem: 'System',
-    labelStyleLabel: 'Label style', labelPattern: 'Patterns (stripes, solid, dots, hatch)', labelColor: 'Colors',
     langLabel: '言語 / Language',
     noTarget: 'No other boards yet (add one with +)',
     unlink: 'Remove link',
@@ -363,6 +361,7 @@ const t = (k, ...a) => {
 };
 
 // ================= データ =================
+// 箱の印(模様・色のラベル)は 2026-11 に廃止。表示も操作もしないが、ファイルの color の値は消さずに読み書きする(既存の作品を壊さない / 戻せるように)
 const COLORS = ['none', 'sky', 'coral', 'mint', 'lemon'];
 const COLOR_MIGRATE = { ai: 'sky', shu: 'coral', matsuba: 'mint', yamabuki: 'lemon' };
 
@@ -371,7 +370,7 @@ const newBoard = (name) => ({ id: bid++, name, boxes: [], conns: [], view: { x: 
 let boards = [];
 let cur = 0;
 const FONT_SIZES = [13, 15, 17, 19]; // 小 / 標準 / 大 / 特大
-let settings = { lang: 'ja', theme: 'system', grid: true, fontSize: 15, labelStyle: 'pattern', headOnZoomOut: true, showVertical: false };
+let settings = { lang: 'ja', theme: 'system', grid: true, fontSize: 15, headOnZoomOut: true, showVertical: false };
 // このウィンドウが関連付いている .bwt のパス(Tauri: 起動時に window_binding で受け取る)。
 // 関連付いたウィンドウの自動保存はその .bwt 自体に書く。Tauri では常に関連付いている(作品はライブラリから開く。
 // 未関連付けの main ウィンドウは PR-A/B までの名残で、今は作らない)。
@@ -419,7 +418,6 @@ const normalizeSettings = (s) => {
     theme: ['light', 'dark', 'system'].includes(s.theme) ? s.theme : 'system',
     grid: s.grid !== false,
     fontSize: FONT_SIZES.includes(+s.fontSize) ? +s.fontSize : 15,
-    labelStyle: s.labelStyle === 'color' ? 'color' : 'pattern', // ラベルの描き方（既定=模様。データの色名はそのまま）
     headOnZoomOut: s.headOnZoomOut !== false, // 縮小したとき本文の先頭を読める大きさで出す（既定=オン）
     showVertical: s.showVertical === true, // 英語 UI でも縦書きの操作を出す（既定=オフ。日本語 UI では常に出るので無関係）
   };
@@ -643,12 +641,11 @@ function applyOp(op, dir) { // dir: 1 = 順方向(redo), -1 = 逆方向(undo)
       const b = boxById(bd, it.id);
       if (b) b.vert = dir > 0 ? it.to : it.from;
     });
-  } else if (T === 'color' || T === 'vert' || T === 'link') {
+  } else if (T === 'vert' || T === 'link') {
     const b = boxById(bd, op.id);
     if (b) {
       const v = dir > 0 ? op.to : op.from;
-      if (T === 'color') b.color = v;
-      else if (T === 'vert') b.vert = v;
+      if (T === 'vert') b.vert = v;
       else b.link = v;
     }
   } else if (T === 'add') {
@@ -796,7 +793,6 @@ const applyView = () => {
   // 本文が読めなくなる 45% から先頭を出す(35〜45% でフェード)。先頭の大きさは --inv で補正
   world.style.setProperty('--lod', headOpacity(v.s).toFixed(2));
   zoomLabel.textContent = Math.round(v.s * 100) + '%';
-  viewport.classList.toggle('overview', v.s < 0.30); // 俯瞰ワッシュ閾値
   positionToolbar();
   markDirty();
 };
@@ -1001,8 +997,6 @@ function plainPaste(e) {
 }
 
 function applyBoxAppearance(el, b) {
-  el.dataset.color = b.color;
-  el.classList.toggle('labeled', b.color !== 'none');
   el.classList.toggle('vertical', !!b.vert);
 }
 
@@ -1205,7 +1199,6 @@ function createBoxEl(b) {
   el.style.width = b.w + 'px'; el.style.height = b.h + 'px';
 
   el.innerHTML = `
-    <div class="stripe"></div>
     ${isImg
       ? `<img class="imgc" draggable="false" alt="">`
       : `<div class="head" hidden></div><div class="content" contenteditable="false" spellcheck="false"></div><span class="count"></span><button class="focusbtn" type="button" tabindex="-1"></button>`}
@@ -2111,7 +2104,6 @@ function updateToolbar() {
     $('sepVert').hidden = isImg || vertHidden();
     $('tbFocus').hidden = isImg;
     tbVert.classList.toggle('active', !!b.vert);
-    tb.querySelectorAll('.sw').forEach(s => s.classList.toggle('on', s.dataset.c === b.color));
   }
   tb.hidden = false;
   positionToolbar();
@@ -2150,17 +2142,6 @@ tbVert.addEventListener('click', () => {
   updateToolbar();
   markDirty();
 });
-
-tb.querySelectorAll('.sw').forEach(sw => sw.addEventListener('click', () => {
-  const b = boxById(board(), selected); if (!b) return;
-  const c = sw.dataset.c;
-  if (b.color === c) return;
-  pushOp({ t: 'color', board: board().id, id: b.id, from: b.color, to: c });
-  b.color = c;
-  applyBoxAppearance($('box' + b.id), b);
-  updateToolbar();
-  markDirty();
-}));
 
 $('tbConn').addEventListener('click', () => { if (selected != null) startConnect(selected); });
 
@@ -2724,10 +2705,6 @@ function applyGrid() {
 function applyFontSize() {
   document.documentElement.style.setProperty('--bw-font', settings.fontSize + 'px');
 }
-// ラベルの描き方: 'pattern'（縞・べた・水玉・斜線を文字色で描く）| 'color'（4色の帯）。CSS 側で :root[data-labels] を見る
-function applyLabelStyle() {
-  document.documentElement.dataset.labels = settings.labelStyle;
-}
 function applyLang() {
   lang = settings.lang;
   document.documentElement.lang = lang;
@@ -2801,9 +2778,6 @@ $('setBtn').addEventListener('click', (e) => {
     { label: t('headShow'), check: settings.headOnZoomOut, action: () => { settings.headOnZoomOut = !settings.headOnZoomOut; applyHead(); saveSettings(); } },
     // 英語 UI だけ: 縦書きの操作を出す(日本語 UI では常に出るので項目も出さない)
     ...(lang === 'en' ? [{ label: t('showVertical'), check: settings.showVertical, action: () => { settings.showVertical = !settings.showVertical; applyVertical(); saveSettings(); } }] : []),
-    { header: t('labelStyleLabel') },
-    { label: t('labelPattern'), check: check(settings.labelStyle === 'pattern'), action: () => setLabelStyle('pattern') },
-    { label: t('labelColor'), check: check(settings.labelStyle === 'color'), action: () => setLabelStyle('color') },
     { header: t('fontLabel') },
     { label: t('fontS'), check: check(settings.fontSize === 13), action: () => setFontSize(13) },
     { label: t('fontM'), check: check(settings.fontSize === 15), action: () => setFontSize(15) },
@@ -2828,7 +2802,6 @@ function saveSettings() {
   TAURI.core.invoke('save_settings', { data: JSON.stringify(settings) }).catch(e => console.error('settings save failed', e));
 }
 function setTheme(v) { settings.theme = v; applyTheme(); saveSettings(); }
-function setLabelStyle(v) { settings.labelStyle = v; applyLabelStyle(); saveSettings(); }
 function setLang(l) { settings.lang = l; applyLang(); saveSettings(); }
 function setFontSize(n) {
   settings.fontSize = n;
@@ -3523,7 +3496,7 @@ async function newProjectInPlace() {
   projPath = null;
   markDirty();
   updateTitle();
-  applyTheme(); applyGrid(); applyHead(); applyLang(); applyFontSize(); applyLabelStyle();
+  applyTheme(); applyGrid(); applyHead(); applyLang(); applyFontSize();
   renderTabs();
   renderBoard();
   hint(t('projNewDone', name), 3500);
@@ -3604,7 +3577,7 @@ async function reloadFromFile() {
   updateBackBtn();
   selected = null;
   multiSel.clear();
-  applyTheme(); applyGrid(); applyHead(); applyLang(); applyFontSize(); applyLabelStyle();
+  applyTheme(); applyGrid(); applyHead(); applyLang(); applyFontSize();
   renderTabs();
   renderBoard();
   hint(t('extReloaded'), 3000);
@@ -3652,7 +3625,7 @@ async function importProject(json, displayName) {
   selected = null;
   projPath = null; // ブラウザ検証ではファイルの関連付けは付かない
   updateTitle();
-  applyTheme(); applyGrid(); applyHead(); applyLang(); applyFontSize(); applyLabelStyle();
+  applyTheme(); applyGrid(); applyHead(); applyLang(); applyFontSize();
   renderTabs();
   renderBoard();
   markDirty();
@@ -3770,7 +3743,7 @@ async function runRestore(name) {
   multiSel.clear();
   selected = null;
   updateTitle();
-  applyTheme(); applyGrid(); applyHead(); applyLang(); applyFontSize(); applyLabelStyle();
+  applyTheme(); applyGrid(); applyHead(); applyLang(); applyFontSize();
   renderTabs();
   renderBoard();
   markDirty();
@@ -3800,7 +3773,7 @@ function aiGuideText() {
           "text": "本文。改行は \\\\n。",
           "title": "一 夜明け",
           "vert": false,
-          "color": "sky",
+          "color": "none",
           "link": null
         },
         {
@@ -3831,7 +3804,7 @@ Instead of one long document, the manuscript lives as **text boxes scattered acr
 
 - **A box's x/y position is the author's thinking made visible.** Boxes placed near each other are related; distance is deliberate. It is not necessarily chronological order.
 - **conns** are lines showing relationships between boxes. **link** jumps to another board or box.
-- **color** is a label whose meaning the author defines (progress, POV character, plot line...). The values are color names (sky/coral/mint/lemon), but by default the app draws them as monochrome patterns (stripes / solid / dots / hatch); users can switch to colors in settings.
+- **color** is left over from a label feature the app no longer has. It is not displayed. Keep whatever value a box already has, and use "none" for new boxes.
 - **vert: true** means vertical writing (for Japanese).
 
 ## The file is JSON with this shape
@@ -3842,7 +3815,7 @@ ${SCHEMA}
 
 - \`type\` is "text" or "image". An image box has a \`src\` field holding a huge base64 data URI — **never modify, reformat, or drop it**.
 - \`title\` is an optional heading (empty string = none).
-- \`color\` is one of "none" | "sky" | "coral" | "mint" | "lemon".
+- \`color\` is no longer used by the app. Do not change existing values; write "none" for new boxes.
 - \`link\` is null, a board id (number), or {"board": id, "box": id}.
 
 ## Editing rules
@@ -3852,7 +3825,7 @@ ${SCHEMA}
 - **Deleting a box**: remove it from \`boxes\`, and also remove any \`conns\` entry containing its id and any \`link\` pointing at it.
 - **Do not move or resize existing boxes.** The layout is the author's map of their own thinking.
 - Respect the granularity: **one box ≈ one scene or fragment.** Don't merge or split without being asked (suggesting is fine).
-- Don't reassign \`color\` meanings by guessing. Use "none" for new boxes.
+- Leave \`color\` values as they are (the field is no longer used). Use "none" for new boxes.
 - Do not edit \`settings\`, \`view\`, or \`cur\`.
 - **Output must be valid JSON** (no comments, no trailing commas). A file with an empty \`boards\` array will be rejected by the app.
 
@@ -3879,7 +3852,7 @@ If I only want you to read the manuscript, exporting to .txt from the app (${M}E
 
 - **ボックスの x / y は作者の思考の配置そのものです。** 近くに置かれたものは関係が近く、離れているのは意図的です。時系列順とは限りません。
 - **conns** はボックス間の関係を示す線、**link** は別ボード/別ボックスへのジャンプです。
-- **color** は作者が意味を決めるラベルです（進捗、視点人物、プロットラインなど）。値は色名（sky/coral/mint/lemon）ですが、アプリの既定では模様（縞・べた・水玉・斜線）で表示されます（設定で色にも切替可）。
+- **color** は、以前あった印（ラベル）機能の名残の項目です。いまのアプリでは表示されません。既にある値はそのままにし、新しい箱には "none" を入れてください。
 - **vert: true** は縦書きです。
 
 ## ファイルは次の形の JSON です
@@ -3890,7 +3863,7 @@ ${SCHEMA}
 
 - \`type\` は "text" か "image"。画像ボックスには巨大な base64 の \`src\` があります — **絶対に変更・整形・削除しないでください**。
 - \`title\` は任意の見出し（空文字 = 無し）。
-- \`color\` は "none" | "sky" | "coral" | "mint" | "lemon" のいずれか。
+- \`color\` はいまのアプリでは使いません。既にある値は変えず、新しい箱には "none" を入れる。
 - \`link\` は null / ボードid（数値）/ {"board": id, "box": id}。
 
 ## 編集ルール
@@ -3900,7 +3873,7 @@ ${SCHEMA}
 - **ボックスの削除**時は、その id を含む \`conns\` と、その id を指す \`link\` も一緒に消してください。
 - **既存ボックスの位置やサイズは動かさないでください。** 配置は作者の思考地図です。
 - 粒度を尊重してください: **1ボックス ≈ 1シーン / 1断章**。指示なく結合・分割しないでください（提案は歓迎です）。
-- 色ラベルの意味を推測で変えないでください。新規ボックスは "none" のままで。
+- \`color\` の値は変えないでください（いまは使われていない項目です）。新規ボックスは "none" のままで。
 - \`settings\` / \`view\` / \`cur\` は編集しないでください。
 - **出力は必ず妥当な JSON**（コメント・末尾カンマ不可）。\`boards\` が空だとアプリが読み込みを拒否します。
 
@@ -4353,7 +4326,7 @@ if (TAURI) {
     if (JSON.stringify(next) === JSON.stringify(settings)) return;
     settings = next;
     lang = settings.lang;
-    applyTheme(); applyGrid(); applyHead(); applyLabelStyle(); applyLang(); applyFontSize();
+    applyTheme(); applyGrid(); applyHead(); applyLang(); applyFontSize();
     fitAllBoxes();
     markDirty(); // 状態に埋め込んだ設定も揃える
   });
@@ -4442,7 +4415,7 @@ async function boot() {
   applyTheme();
   applyGrid();
   applyHead();
-  applyLabelStyle();
+ 
   applyLang();
   applyFontSize();
   updateTitle(); // 関連付いたファイル名をタイトルに

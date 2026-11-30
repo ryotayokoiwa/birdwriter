@@ -540,7 +540,7 @@ async function guardDestructive() {
 
 // ================= 参照 =================
 const $ = id => document.getElementById(id);
-const viewport = $('viewport'), world = $('world'), wires = $('wires');
+const viewport = $('viewport'), stage = $('stage'), world = $('world'), wires = $('wires');
 const tabsEl = $('tabs'), zoomLabel = $('zoomLabel'), totalEl = $('totalCount'), hintEl = $('hint');
 const tb = $('toolbar');
 
@@ -785,13 +785,39 @@ function redo() {
 
 // ================= 座標変換 =================
 const TOP = 46;
-const applyView = () => {
+// 表示は二段で持つ(2026-11、動かすたびに文字を描き直していて縮小表示がカクついたため):
+//   #stage(外側) = 平行移動 +「描いてある倍率からのずれ」。GPU の合成レイヤーなので、動かしても中身は描き直さない
+//   #world(内側) = 確定済みの倍率 paintScale。この倍率で描いてあるので、止まっているときの文字は鮮明
+// 拡大縮小が止まって COMMIT_DELAY 経つか、描いてある倍率から RESCALE の範囲を超えて離れたら、その倍率で描き直す(commitScale)。
+let paintScale = 1;
+let commitTimer = 0, animTimer = 0;
+const COMMIT_DELAY = 140;
+const RESCALE_MIN = 0.7, RESCALE_MAX = 1.5;
+// 平行移動は画面の画素に合わせる(合成レイヤーが半端な位置に置かれると、止まっているときの文字がにじむ)
+const snapPx = (n) => { const d = window.devicePixelRatio || 1; return Math.round(n * d) / d; };
+const setStage = (v, g) => {
+  stage.style.transform = `translate(${snapPx(v.x)}px, ${snapPx(v.y)}px)` + (g === 1 ? '' : ` scale(${g})`);
+};
+function commitScale() {
+  clearTimeout(commitTimer); commitTimer = 0;
   const v = board().view;
-  world.style.transform = `translate(${v.x}px, ${v.y}px) scale(${v.s})`;
+  paintScale = v.s;
+  world.style.transform = `scale(${v.s})`;
   // タイトルは「構造レイヤー」: ズームに関係なく画面上でほぼ一定の大きさを保つ(逆スケール)
   world.style.setProperty('--inv', String(Math.min(8, 1 / v.s)));
   // 本文が読めなくなる 45% から先頭を出す(35〜45% でフェード)。先頭の大きさは --inv で補正
   world.style.setProperty('--lod', headOpacity(v.s).toFixed(2));
+  setStage(v, 1);
+}
+// commit: すぐその倍率で描く(ボードの切替・読み込み)。hold: アニメーション中は描き直さない(終わってから animateTo が確定する)
+const applyView = ({ commit = false, hold = false } = {}) => {
+  const v = board().view;
+  const g = v.s / paintScale;
+  if (commit || (!hold && g !== 1 && (g < RESCALE_MIN || g > RESCALE_MAX))) commitScale();
+  else {
+    setStage(v, g);
+    if (g !== 1 && !hold) { clearTimeout(commitTimer); commitTimer = setTimeout(commitScale, COMMIT_DELAY); }
+  }
   zoomLabel.textContent = Math.round(v.s * 100) + '%';
   positionToolbar();
   markDirty();
@@ -811,9 +837,12 @@ const zoomAt = (sx, sy, factor) => {
 const animateTo = (x, y, s) => {
   const v = board().view;
   v.x = x; v.y = y; v.s = s;
-  world.classList.add('animated');
-  applyView();
-  setTimeout(() => world.classList.remove('animated'), 480);
+  clearTimeout(commitTimer); commitTimer = 0;
+  stage.classList.add('animated');
+  applyView({ hold: true });
+  // 動いている間は今の描画を GPU で動かし、終わってから行き先の倍率で描き直す。続けて呼ばれたら最後の 1 回に合わせる
+  clearTimeout(animTimer);
+  animTimer = setTimeout(() => { animTimer = 0; stage.classList.remove('animated'); if (board().view.s !== paintScale) commitScale(); }, 480);
 };
 const fitAll = () => {
   const bs = board().boxes;
@@ -2576,7 +2605,7 @@ function renderBoard() {
     if (el) el.style.zIndex = ++zTop;
   }
   drawWires();
-  applyView();
+  applyView({ commit: true });
   fitAllBoxes(); // 全文表示: 描画のたびに内容へフィット(アンドゥ/リドゥ/置換後も一貫)
   updateCounts();
   updateToolbar();
@@ -4083,7 +4112,7 @@ function startMarquee(e) {
 }
 
 viewport.addEventListener('mousedown', (e) => {
-  if (e.target !== viewport && e.target !== world && e.target !== wires) return;
+  if (e.target !== viewport && e.target !== stage && e.target !== world && e.target !== wires) return;
   endActiveGesture(); // (#6)
   if (connectFrom !== null) { endConnect(); hint(t('connCancel')); return; }
   if (e.shiftKey) { startMarquee(e); return; }
@@ -4102,7 +4131,7 @@ viewport.addEventListener('mousedown', (e) => {
 });
 
 viewport.addEventListener('dblclick', (e) => {
-  if (e.target !== viewport && e.target !== world && e.target !== wires) return;
+  if (e.target !== viewport && e.target !== stage && e.target !== world && e.target !== wires) return;
   if (e.shiftKey) return; // 矩形選択の連続操作でボックスを作らない
   const p = toWorld(e.clientX, e.clientY);
   addBox(p.x - 130, p.y - 40);

@@ -216,12 +216,20 @@ body.tab-dragging { cursor: grabbing; user-select: none; -webkit-user-select: no
   background: color-mix(in oklab, var(--selection) 5%, transparent);
   pointer-events: none;
 }
+/* キャンバスは二段。外側(#stage)は平行移動と「操作中の拡大縮小」だけを受け持つ GPU の合成レイヤーで、
+   動かすたびに中身を描き直さない(縮小表示で文字が多くても滑らかに動く)。
+   内側(#world)は確定済みの倍率で描く。拡大縮小が止まるとその倍率で描き直すので、止まっているときの文字は常に鮮明(main.js の applyView) */
+#stage {
+  position: absolute; left: 0; top: 0; width: 0; height: 0;
+  transform-origin: 0 0;
+  will-change: transform;
+}
 #world {
   position: absolute; left: 0; top: 0; width: 0; height: 0;
   transform-origin: 0 0;
 }
-#world.animated { transition: transform .45s cubic-bezier(.25, .8, .3, 1); }
-@media (prefers-reduced-motion: reduce) { #world.animated { transition: none; } }
+#stage.animated { transition: transform .45s cubic-bezier(.25, .8, .3, 1); }
+@media (prefers-reduced-motion: reduce) { #stage.animated { transition: none; } }
 
 #wires { position: absolute; left: 0; top: 0; overflow: visible; pointer-events: none; }
 #wires .vis { stroke: var(--wire); stroke-width: 1.5; fill: none; }

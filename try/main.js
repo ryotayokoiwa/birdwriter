@@ -58,8 +58,9 @@ const STR = {
     kbCopy: 'ボックスのコピー / 切り取り / 貼り付け（選択中）',
     splitHere: 'ここで分割', menuCut: '切り取り', menuCopy: 'コピー',
     focusHere: '集中モードで開く', openLibrary: 'ライブラリを開く', libraryT: 'ライブラリへ', kbLibrary: 'ライブラリ（ホーム）を開く',
-    mergeNext: '次の箱と結合', mergeSel: '選んだ箱を結合', mergeNextNone: '読み順で次の箱がありません',
-    kbCtxKey: '右クリック', kbCtx: '箱: 次の箱と結合（複数選択なら選んだ箱を結合）/ 編集中: ここで分割・集中モードで開く',
+    mergeNext: '次と結合', mergeNextT: '読み順で次の箱と結合（空行で区切ってつなげる）', mergeNextNone: '読み順で次の箱がありません',
+    kbCtxKey: '右クリック', kbCtx: '箱: ツールバーを手元に出す / 接続の線: 削除 / 編集中: ここで分割・集中モードで開く',
+    connRemove: '接続を削除',
     splitCaretNone: 'カーソル位置の前後にテキストがないため分割できません',
     kbSplitCaret: 'カーソル位置で分割（テキスト編集中）',
     toVert: '縦書きへ', toHorz: '横書きへ',
@@ -215,8 +216,9 @@ const STR = {
     kbCopy: 'Copy / cut / paste boxes (while selected)',
     splitHere: 'Split Here', menuCut: 'Cut', menuCopy: 'Copy',
     focusHere: 'Open in Focus Mode', openLibrary: 'Open Library', libraryT: 'Library', kbLibrary: 'Open the library (home)',
-    mergeNext: 'Merge with Next Box', mergeSel: 'Merge Selected Boxes', mergeNextNone: 'No box after this one in reading order',
-    kbCtxKey: 'Right-click', kbCtx: 'Box: merge with the next box (or the selected boxes) / while editing: split here, open in focus mode',
+    mergeNext: 'Merge Next', mergeNextT: 'Merge with the next box in reading order (joined with a blank line)', mergeNextNone: 'No box after this one in reading order',
+    kbCtxKey: 'Right-click', kbCtx: 'Box: show the toolbar at the pointer / connection line: delete / while editing: split here, open in focus mode',
+    connRemove: 'Delete Connection',
     splitCaretNone: 'Nothing on one side of the cursor to split',
     kbSplitCaret: 'Split at cursor (while editing)',
     toVert: 'Vertical', toHorz: 'Horizontal',
@@ -790,6 +792,7 @@ const TOP = 46;
 //   #world(内側) = 確定済みの倍率 paintScale。この倍率で描いてあるので、止まっているときの文字は鮮明
 // 拡大縮小が止まって COMMIT_DELAY 経つか、描いてある倍率から RESCALE の範囲を超えて離れたら、その倍率で描き直す(commitScale)。
 let paintScale = 1;
+let tbAnchor = null; // 右クリックでツールバーをポインタのそばに出しているときの位置 { x, y, key }(positionToolbar を参照)
 let commitTimer = 0, animTimer = 0;
 const COMMIT_DELAY = 140;
 const RESCALE_MIN = 0.7, RESCALE_MAX = 1.5;
@@ -819,6 +822,7 @@ const applyView = ({ commit = false, hold = false } = {}) => {
     if (g !== 1 && !hold) { clearTimeout(commitTimer); commitTimer = setTimeout(commitScale, COMMIT_DELAY); }
   }
   zoomLabel.textContent = Math.round(v.s * 100) + '%';
+  tbAnchor = null;
   positionToolbar();
   markDirty();
 };
@@ -967,13 +971,17 @@ function drawWires() {
       const dB = (b.x + b.w / 2 - cx) ** 2 + (b.y + b.h / 2 - cy) ** 2;
       focusBoxView(dA > dB ? a : b);
     });
+    // 右クリックですぐには消さない: 「接続を削除」を出し、押されたら消す(取り消し可)
     hit.addEventListener('contextmenu', (e) => {
       e.preventDefault(); e.stopPropagation();
-      pushOp({ t: 'conndel', board: bd.id, a: c.a, b: c.b });
-      bd.conns = bd.conns.filter(x => x !== c);
-      drawWires();
-      markDirty();
-      hint(t('connDel'));
+      showMenu(e.clientX, e.clientY, [{ label: t('connRemove'), cls: 'off', action: () => {
+        if (board() !== bd || !bd.conns.includes(c)) return;
+        pushOp({ t: 'conndel', board: bd.id, a: c.a, b: c.b });
+        bd.conns = bd.conns.filter(x => x !== c);
+        drawWires();
+        markDirty();
+        hint(t('connDel'));
+      } }]);
     });
     g.appendChild(hit);
     wires.appendChild(g);
@@ -1252,20 +1260,14 @@ function createBoxEl(b) {
   updateBadge(el, b);
   updateHead(el, b);
 
-  // 右クリック(編集中でないとき): 結合のメニュー。1 つなら「次の箱と結合」(読み順で次のテキストボックスを吸収)、
-  // 複数選択なら「選んだ箱を結合」(ツールバーの「結合」と同じ)。編集中は content 側のメニュー(ここで分割 / 集中モードで開く)に任せる
+  // 右クリック(編集中でないとき): 箱を選び、ツールバーをポインタのそばに出す。中身は左クリックで出るものと同じ(箱の操作の置き場所は
+  // ツールバー 1 か所)。上下が画面の外まで伸びた長い箱でも手元で操作できる。編集中は content 側のメニュー(切り取り / ここで分割 など)に任せる
   el.addEventListener('contextmenu', (e) => {
-    if (editing === b.id || b.type !== 'text' || e.target.closest('button')) return;
+    if (editing === b.id || e.target.closest('button')) return;
     e.preventDefault();
     if (linkPick || connectFrom !== null || !overlayEl.hidden) return;
     if (!multiSel.has(b.id)) select(b.id);
-    const texts = [...multiSel].map(id => boxById(board(), id)).filter(x => x && x.type === 'text');
-    const items = texts.length >= 2
-      ? [{ label: t('mergeSel'), action: () => mergeSelection() }]
-      : [nextTextBox(b)
-          ? { label: t('mergeNext'), action: () => mergeWithNext(b) }
-          : { label: t('mergeNext'), cls: 'muted' }];
-    showMenu(e.clientX, e.clientY, items);
+    anchorToolbar(e.clientX, e.clientY);
   });
 
   // --- 選択 / リンク先選択 / 接続確定 / ドラッグ移動 ---
@@ -1815,7 +1817,7 @@ function nextTextBox(b) {
   const i = list.findIndex(x => x.id === b.id);
   return i >= 0 && i < list.length - 1 ? list[i + 1] : null;
 }
-// 右クリック「次の箱と結合」: この箱と読み順で次の箱を選んで結合する(並び・接続・取り消しの規則は mergeSelection と同じ)
+// ツールバーの「次と結合」: この箱と読み順で次の箱を選んで結合する(並び・接続・取り消しの規則は mergeSelection と同じ)
 function mergeWithNext(b) {
   const nx = nextTextBox(b);
   if (!nx) { hint(t('mergeNextNone'), 3000); return; }
@@ -2112,6 +2114,7 @@ function updateToolbar() {
   const b = !multi && selected != null ? boxById(board(), selected) : null;
   if ((!b && !multi) || editing != null || connectFrom != null || linkPick || focusTarget) {
     tb.hidden = true;
+    tbAnchor = null;
     disarmDelete();
     return;
   }
@@ -2133,14 +2136,37 @@ function updateToolbar() {
     $('sepVert').hidden = isImg || vertHidden();
     $('tbFocus').hidden = isImg;
     tbVert.classList.toggle('active', !!b.vert);
+    // 次と結合: テキストボックスだけ。読み順で次の箱が無いときは押せない
+    const nx = !isImg && nextTextBox(b);
+    $('tbMergeNext').hidden = isImg; $('sepMergeNext').hidden = isImg;
+    $('tbMergeNext').disabled = !nx;
+    $('tbMergeNext').title = t(nx ? 'mergeNextT' : 'mergeNextNone');
   }
   tb.hidden = false;
   positionToolbar();
 }
 
+// ツールバーの置き場所。ふだんは選択の下(収まらなければ上、上下とも画面の外なら画面の下端)。
+// 右クリックで呼んだときはポインタのそば(tbAnchor)。選択が変わる・表示を動かす・ほかを左クリックする、で元の置き場所に戻る
+function anchorToolbar(x, y) {
+  tbAnchor = { x, y, key: selKey() };
+  positionToolbar();
+}
+addEventListener('mousedown', (e) => {
+  if (tbAnchor && e.button === 0 && !tb.contains(e.target)) { tbAnchor = null; positionToolbar(); }
+}, true);
 // 選択集合全体のバウンディングボックス基準で配置(単独選択も同じ式に含まれる)
 function positionToolbar() {
   if (tb.hidden || !multiSel.size) return;
+  if (tbAnchor && tbAnchor.key !== selKey()) tbAnchor = null;
+  if (tbAnchor) {
+    const w = tb.offsetWidth, h = tb.offsetHeight;
+    let top = tbAnchor.y + 14;                                  // ポインタのすぐ下
+    if (top + h > innerHeight - 10) top = tbAnchor.y - 10 - h;  // 収まらなければポインタの上
+    tb.style.left = Math.max(10 + w / 2, Math.min(innerWidth - 10 - w / 2, tbAnchor.x)) + 'px';
+    tb.style.top = Math.max(TOP + 6, top) + 'px';
+    return;
+  }
   const bd = board();
   let minX = 1e9, minY = 1e9, maxX = -1e9, maxY = -1e9, found = false;
   multiSel.forEach(id => {
@@ -2154,8 +2180,13 @@ function positionToolbar() {
   const v = bd.view;
   const w = tb.offsetWidth, h = tb.offsetHeight;
   let left = (minX + maxX) / 2 * v.s + v.x;
-  let top = maxY * v.s + v.y + TOP + 12;
-  if (top + h > innerHeight - 10) top = minY * v.s + v.y + TOP - 12 - h; // 画面下端では上に反転
+  const boxTop = minY * v.s + v.y + TOP, boxBottom = maxY * v.s + v.y + TOP;
+  let top = boxBottom + 12;
+  if (top + h > innerHeight - 10) {
+    const above = boxTop - 12 - h; // 下に収まらなければ上に反転
+    // 上にも収まらない(箱が画面の上下に突き抜けている)ときは、画面の下端に寄せて見えるようにする。箱が画面に無いときは追いかけない
+    top = above >= TOP + 6 ? above : (boxTop < innerHeight && boxBottom > TOP ? innerHeight - 10 - h : above);
+  }
   left = Math.max(10 + w / 2, Math.min(innerWidth - 10 - w / 2, left));
   tb.style.left = left + 'px';
   tb.style.top = top + 'px';
@@ -2210,6 +2241,7 @@ $('tbFocus').addEventListener('click', () => {
 });
 
 $('tbMerge').addEventListener('click', () => mergeSelection());
+$('tbMergeNext').addEventListener('click', () => { const b = boxById(board(), selected); if (b) mergeWithNext(b); });
 
 $('tbArrange').addEventListener('click', () => arrangeSelection());
 tbVertAll.addEventListener('click', () => toggleVertSelection());
@@ -2755,6 +2787,7 @@ function applyLang() {
   $('tbLink').textContent = t('link'); $('tbLink').title = t('linkT');
   $('tbFocus').textContent = t('focus'); $('tbFocus').title = t('focusT');
   $('tbMerge').textContent = t('merge'); $('tbMerge').title = t('mergeT');
+  $('tbMergeNext').textContent = t('mergeNext');
   $('tbArrange').textContent = t('arrange'); $('tbArrange').title = t('arrangeT');
   tbDel.textContent = t('del'); tbDel.title = t('delT');
   $('focusClose').textContent = t('close'); $('focusClose').title = t('closeT');

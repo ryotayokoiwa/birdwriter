@@ -390,6 +390,8 @@ body.tab-dragging { cursor: grabbing; user-select: none; -webkit-user-select: no
 }
 #toolbar .tbtn:hover { background: var(--ui-fill); color: var(--ink); }
 #toolbar .tbtn.active { background: var(--ui-fill); color: var(--ink); font-weight: 500; }
+#toolbar .tbtn:disabled { color: var(--ink-faint); cursor: default; }
+#toolbar .tbtn:disabled:hover { background: none; color: var(--ink-faint); }
 #toolbar .tbtn.danger { color: var(--danger); }
 #toolbar .tbtn.danger:hover { background: color-mix(in oklab, var(--danger) 10%, var(--card-bg)); color: var(--danger); }
 #toolbar .tbtn.danger.armed { background: var(--danger); color: #FFFFFF; }

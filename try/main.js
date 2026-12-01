@@ -481,17 +481,33 @@ function hydrate(json) {
 }
 
 // ================= 自動保存 (P0-1) =================
-let dirty = false, saveTimer = null, dirtySince = 0, saveFailed = false, saveInFlight = null, saveRetryTimer = null;
+// dirty = 保存していない変更がある(中身 or 見ている場所) / contentDirty = そのうち中身の変更がある
+let dirty = false, contentDirty = false, saveTimer = null, dirtySince = 0, saveFailed = false, saveInFlight = null, saveRetryTimer = null;
+// 読めなかった既存データを退避できなかった起動: 中身を編集するまで、画面を動かしても何も書かない(boot が立てる)
+let holdViewSave = false;
 // 最後に読み込んだ / 書いた状態(serialize の結果)。同じなら書かない: 開いただけで .bwt の mtime と inode が変わらない
 // (外部変更の誤検知や同期ソフトの無駄な反応を避け、security-scoped bookmark も作り直さずに済む)
 let lastSaved = null;
+// 中身が変わった(文字 / 箱 / 接続 / ボード / 設定): 止めて 1.2 秒後、連続編集中も最長 4 秒ごとに保存する
 function markDirty() {
-  dirty = true;
+  dirty = true; contentDirty = true; holdViewSave = false;
   const now = Date.now();
   if (!dirtySince) dirtySince = now;
   clearTimeout(saveTimer);
   if (now - dirtySince >= 4000) { flushSave(); return; } // 連続編集中も最長4秒ごとに保存
   saveTimer = setTimeout(flushSave, 1200);
+}
+// 見ている場所だけが変わった(表示位置 / 倍率 / 開いているボード): 保存を予約しない。
+// 次の保存(中身の変更 / ウィンドウを離れる・隠す・閉じる / 終了)に相乗りする。
+// 画面を動かすたびに文書全体を書き直さないため(同期フォルダへの送り直し、更新時刻、バックアップ世代の消費を避ける)。
+// 中身の変更は必ず markDirty を呼ぶこと(ここを通るだけだと、ウィンドウを離れるまで書かれない)
+function markViewDirty() {
+  if (!holdViewSave) dirty = true;
+}
+// 関連付いた .bwt がこのウィンドウの外で変わっているか(Rust が mtime を最後に読み書きしたときと比べる)。確かめられなければ false
+async function changedOutside() {
+  try { return !!(await TAURI.core.invoke('check_external_change')); }
+  catch (e) { return false; }
 }
 // 保存失敗が続く間はトップバーに常設インジケータを表示する (#1)
 function updateSaveWarn() {
@@ -499,21 +515,38 @@ function updateSaveWarn() {
 }
 // 保存は常に単一実行(並走すると古いスナップショットが後勝ちで上書きしうるため)。
 // 戻り値: すべて永続化できたら true(破壊的操作の事前保証に使う)
+// true でも、見ている場所だけの変更は未保存で残ることがある(外部の変更を避けて見送ったとき / 保存中に画面を動かしたとき)。中身は必ず書けている
 async function flushSave() {
   while (saveInFlight) await saveInFlight.catch(() => {});
   if (!dirty) return true;
   clearTimeout(saveTimer);
   clearTimeout(saveRetryTimer);
-  dirty = false; dirtySince = 0;
+  const viewOnly = !contentDirty;
+  dirty = false; contentDirty = false; dirtySince = 0;
   const data = serialize();
   if (data === lastSaved) return true; // 変更が無ければ書かない
-  saveInFlight = persist.save(data);
+  let skipped = false, failed = false;
+  // 見ている場所だけの保存で、外部の変更(AI アシスタントや別のアプリ)を上書きしない。
+  // どうするかは確認の画面(前面に戻ったとき / 15 秒おき)で本人が決める。
+  // 関連付いた .bwt だけが対象。それ以外(ブラウザを含む)は確認を挟まず、呼ばれたその場で書き始める(beforeunload に間に合わせる)
+  const guard = viewOnly && !!TAURI && projPath != null;
+  // 外部変更の確認も「保存中」に含める(待たずに並走した flushSave が、書く前に「保存済み」と答えないように)
+  saveInFlight = (async () => {
+    if (guard && await changedOutside()) { skipped = true; return; }
+    await persist.save(data);
+  })();
   try {
     await saveInFlight;
-    lastSaved = data;
-    if (saveFailed) { saveFailed = false; updateSaveWarn(); }
+    if (skipped) {
+      dirty = true; // 表示位置は未保存のまま(再読み込みすれば捨てられ、しなければ次の保存で書く)
+    } else {
+      lastSaved = data;
+      if (saveFailed) { saveFailed = false; updateSaveWarn(); }
+    }
   } catch (e) {
+    failed = true;
     dirty = true;
+    if (!viewOnly) contentDirty = true;
     if (!saveFailed) { saveFailed = true; hint(t('saveErr'), 4000); updateSaveWarn(); }
     console.error('save failed', e);
     // 編集が止まっていても自動で回復を試みる(障害解消後、成功すればインジケータが消える)
@@ -522,7 +555,9 @@ async function flushSave() {
   } finally {
     saveInFlight = null;
   }
-  if (dirty) return saveFailed ? false : flushSave(); // 保存中に入った編集を追いフラッシュ
+  if (failed) return false;
+  // 保存中に入った中身の変更を追いフラッシュ。見ている場所だけなら急がない(次の保存に相乗り)
+  if (contentDirty) return flushSave();
   return true;
 }
 
@@ -824,7 +859,7 @@ const applyView = ({ commit = false, hold = false } = {}) => {
   zoomLabel.textContent = Math.round(v.s * 100) + '%';
   tbAnchor = null;
   positionToolbar();
-  markDirty();
+  markViewDirty(); // 表示位置だけ。保存は急がない
 };
 const toWorld = (sx, sy) => {
   const v = board().view;
@@ -2653,7 +2688,7 @@ function switchBoard(i, { silent = false } = {}) {
   cur = i;
   renderTabs();
   renderBoard();
-  if (!silent) markDirty();
+  if (!silent) markViewDirty(); // 開いているボードが変わっただけ。保存は急がない(ボードを足す・消す側は自分で markDirty する)
 }
 
 $('addBoard').addEventListener('click', () => {
@@ -3624,7 +3659,7 @@ async function reloadFromFile() {
   if (editing != null) { document.activeElement?.blur(); editing = null; }
   while (saveInFlight) await saveInFlight.catch(() => {});
   clearTimeout(saveTimer);
-  dirty = false; dirtySince = 0;
+  dirty = false; contentDirty = false; dirtySince = 0;
   let raw = null;
   try { raw = await persist.load(); } catch (e) { console.error('reload failed', e); }
   if (!raw) { hint(t('projOpenErr'), 4000); return; }
@@ -4496,6 +4531,12 @@ async function boot() {
     }
     hint(t(preserved ? 'loadErr' : 'loadErrKeep'), 8000);
     if (preserved) markDirty();
+    else {
+      // 案内のとおり、編集するまで何も書かない(描画で立った「表示位置が変わった」も捨てる)
+      clearTimeout(saveTimer);
+      dirty = false; contentDirty = false; dirtySince = 0;
+      holdViewSave = true;
+    }
   } else {
     // 初回起動(読めるデータが無い)はファイルを作る。読み込めたときは変更が無い限り書かない(lastSaved と同じなら flushSave が省く)
     markDirty();

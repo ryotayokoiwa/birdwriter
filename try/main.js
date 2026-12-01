@@ -497,12 +497,19 @@ function markDirty() {
   if (now - dirtySince >= 4000) { flushSave(); return; } // 連続編集中も最長4秒ごとに保存
   saveTimer = setTimeout(flushSave, 1200);
 }
-// 見ている場所だけが変わった(表示位置 / 倍率 / 開いているボード): 保存を予約しない。
-// 次の保存(中身の変更 / ウィンドウを離れる・隠す・閉じる / 終了)に相乗りする。
-// 画面を動かすたびに文書全体を書き直さないため(同期フォルダへの送り直し、更新時刻、バックアップ世代の消費を避ける)。
-// 中身の変更は必ず markDirty を呼ぶこと(ここを通るだけだと、ウィンドウを離れるまで書かれない)
+// 見ている場所だけが変わった(表示位置 / 倍率 / 開いているボード): 中身のようには急がない。
+// 動かしている間は書かず、次の保存(中身の変更 / ウィンドウを離れる・隠す・閉じる / 終了)に相乗りする。
+// 画面を動かすたびに文書全体を書き直さないため(同期フォルダへの送り直し、更新時刻、バックアップ世代の消費を減らす)。
+// 保険として、手を止めて VIEW_SAVE_IDLE たったら書く: Dock からの終了・ログアウト・再起動(AppleEvent の quit)では
+// 保存の合図(close-requested)が来ないので、何も書かずにいると開き直したときに場所が戻らない。
+// 中身の変更は必ず markDirty を呼ぶこと(ここを通るだけだと保存が遅れる)
+const VIEW_SAVE_IDLE = 5000;
+let viewSaveTimer = null;
 function markViewDirty() {
-  if (!holdViewSave) dirty = true;
+  if (holdViewSave) return;
+  dirty = true;
+  clearTimeout(viewSaveTimer); // 動かし続けている間は延び続ける(その間は書かない)
+  viewSaveTimer = setTimeout(flushSave, VIEW_SAVE_IDLE);
 }
 // 関連付いた .bwt がこのウィンドウの外で変わっているか(Rust が mtime を最後に読み書きしたときと比べる)。確かめられなければ false
 async function changedOutside() {
@@ -515,11 +522,13 @@ function updateSaveWarn() {
 }
 // 保存は常に単一実行(並走すると古いスナップショットが後勝ちで上書きしうるため)。
 // 戻り値: すべて永続化できたら true(破壊的操作の事前保証に使う)
-// true でも、見ている場所だけの変更は未保存で残ることがある(外部の変更を避けて見送ったとき / 保存中に画面を動かしたとき)。中身は必ず書けている
+// true でも、見ている場所だけの変更は未保存で残ることがある(外部の変更を避けて見送ったとき / 保存中に画面を動かしたとき)。中身は必ず書けている。
+// 保存中に動かした分は viewSaveTimer が拾う。見送った分は、確認の画面への答えか次の保存の合図まで待つ
 async function flushSave() {
   while (saveInFlight) await saveInFlight.catch(() => {});
   if (!dirty) return true;
   clearTimeout(saveTimer);
+  clearTimeout(viewSaveTimer);
   clearTimeout(saveRetryTimer);
   const viewOnly = !contentDirty;
   dirty = false; contentDirty = false; dirtySince = 0;
@@ -3659,6 +3668,7 @@ async function reloadFromFile() {
   if (editing != null) { document.activeElement?.blur(); editing = null; }
   while (saveInFlight) await saveInFlight.catch(() => {});
   clearTimeout(saveTimer);
+  clearTimeout(viewSaveTimer);
   dirty = false; contentDirty = false; dirtySince = 0;
   let raw = null;
   try { raw = await persist.load(); } catch (e) { console.error('reload failed', e); }
@@ -4534,6 +4544,7 @@ async function boot() {
     else {
       // 案内のとおり、編集するまで何も書かない(描画で立った「表示位置が変わった」も捨てる)
       clearTimeout(saveTimer);
+      clearTimeout(viewSaveTimer);
       dirty = false; contentDirty = false; dirtySince = 0;
       holdViewSave = true;
     }

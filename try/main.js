@@ -500,8 +500,9 @@ function markDirty() {
 // 見ている場所だけが変わった(表示位置 / 倍率 / 開いているボード): 中身のようには急がない。
 // 動かしている間は書かず、次の保存(中身の変更 / ウィンドウを離れる・隠す・閉じる / 終了)に相乗りする。
 // 画面を動かすたびに文書全体を書き直さないため(同期フォルダへの送り直し、更新時刻、バックアップ世代の消費を減らす)。
-// 保険として、手を止めて VIEW_SAVE_IDLE たったら書く: Dock からの終了・ログアウト・再起動(AppleEvent の quit)では
-// 保存の合図(close-requested)が来ないので、何も書かずにいると開き直したときに場所が戻らない。
+// 保険として、手を止めて VIEW_SAVE_IDLE たったら書く: 異常終了や電源断では保存の合図(close-requested)が来ないので、
+// 何も書かずにいると開き直したときに場所が戻らない。
+// (終了・Dock からの終了・ログアウト・再起動は、1.4 から Rust 側が保存の確定を待ってから終了する)
 // 中身の変更は必ず markDirty を呼ぶこと(ここを通るだけだと保存が遅れる)
 const VIEW_SAVE_IDLE = 5000;
 let viewSaveTimer = null;
@@ -4423,6 +4424,8 @@ if (TAURI) {
     let ok = false;
     try { ok = await flushSave(); } catch (e) { console.error(e); }
     if (ok) { TAURI.core.invoke('confirm_close'); return; }
+    // macOS が終了の返事を待っているあいだはクリックが届かない: 確認の画面を出す前に、終了をいったん取りやめてもらう
+    await TAURI.core.invoke('close_blocked').catch(() => {});
     const quit = await showConfirm(t('closeFailTitle'), t('closeFailBody'), t('closeFailBtn'));
     TAURI.core.invoke(quit ? 'confirm_close' : 'cancel_close').catch(() => {});
   });

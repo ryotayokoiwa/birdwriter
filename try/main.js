@@ -1080,6 +1080,7 @@ function plainPaste(e) {
 
 function applyBoxAppearance(el, b) {
   el.classList.toggle('vertical', !!b.vert);
+  scheduleVCaret();
 }
 
 // ================= 自動サイズ(全文表示) =================
@@ -2741,6 +2742,7 @@ function focusRefresh() {
   focusVt.textContent = focusTarget.b.vert ? t('toHorz') : t('toVert');
   focusVt.hidden = vertHidden();
   focusEl.classList.toggle('vertical', focusTarget.b.vert);
+  scheduleVCaret();
 }
 // caret: 集中モード側で最初に置くキャレット位置(innerText オフセット。null なら末尾)
 // resume: 閉じたときに元のボックスで編集を再開するか(編集の途中から入った場合に true)
@@ -2796,6 +2798,193 @@ focusVt.addEventListener('click', () => {
   focusContent.focus();
 });
 $('focusClose').addEventListener('click', closeFocus);
+
+// ================= 縦書きのクリック位置の補正 =================
+// WebKit は行と行のあいだの余白を、すべて「次の行」(縦書きでは左隣の行)の当たり判定にする。文字の少し左を押すと
+// 隣の行へカーソルが飛び、段落の最後の行なら左の空行の先頭へ飛ぶ。行間の広い集中モードで特に目立つ。
+// そこで、クリック点にいちばん近い行を選び直す: 余白の半分だけ左右にずらした点でも当たり判定を取り、
+// 行までの距離が短い候補があればそちらを返す(無ければ null = WebKit の結果のまま)。
+function nearestLineCaret(el, x, y) {
+  const cs = getComputedStyle(el);
+  if (!cs.writingMode.startsWith('vertical')) return null;
+  const scale = el.offsetHeight ? el.getBoundingClientRect().height / el.offsetHeight : 1; // キャンバスの箱は拡大縮小されている
+  const pitch = parseFloat(cs.lineHeight) * scale;
+  const r = document.createRange();
+  const charRect = (n, o) => { r.setStart(n, o); r.setEnd(n, o + 1); const q = r.getBoundingClientRect(); return q.width ? q : null; };
+  // カーソル位置が画面のどこに当たるか。折り返しの境目は「前の行の末尾」と「次の行の先頭」の 2 通りある(up = 前の行の末尾)
+  const spots = (c) => {
+    const n = c.startContainer, o = c.startOffset, out = [];
+    if (n.nodeType === Node.TEXT_NODE) {
+      if (o < n.length) { const q = charRect(n, o); if (q) out.push({ l: q.left, r: q.right, cy: q.top, up: false }); }
+      if (o > 0) { const q = charRect(n, o - 1); if (q) out.push({ l: q.left, r: q.right, cy: q.bottom, up: true }); }
+    } else {
+      const next = n.childNodes[o], ch = next || n.childNodes[o - 1]; // 空行(<br>)や末尾
+      if (ch) {
+        const q = ch.nodeType === Node.TEXT_NODE ? (ch.length ? charRect(ch, next ? 0 : ch.length - 1) : null) : ch.getBoundingClientRect();
+        if (q) out.push({ l: q.left, r: q.right, cy: (ch.nodeType === Node.TEXT_NODE && !next) ? q.bottom : q.top, up: false });
+      }
+    }
+    return out;
+  };
+  const probe = (px) => {
+    const c = document.caretRangeFromPoint(px, y);
+    if (!c || !el.contains(c.startContainer)) return null;
+    const ss = spots(c);
+    const wrap = ss.length === 2 && Math.abs(ss[0].l - ss[1].l) > 1; // 2 通りが別の行 = 折り返しの境目
+    let best = null;
+    for (const s of ss) {
+      const dx = x < s.l ? s.l - x : x > s.r ? x - s.r : 0, dy = Math.abs(y - s.cy);
+      if (!best || dx < best.dx - 0.5 || (Math.abs(dx - best.dx) <= 0.5 && dy < best.dy)) best = { dx, dy, s, c, atLineEnd: wrap && s.up };
+    }
+    return best;
+  };
+  const base = probe(x);
+  if (!base) return null;
+  const gap = pitch - (base.s.r - base.s.l); // 行間の余白(行送り − 文字の箱の幅)
+  if (!(gap > 2)) return null;
+  let best = base;
+  for (const px of [x + gap / 2, x - gap / 2]) {
+    const k = probe(px);
+    if (k && (k.dx < best.dx - 1 || (Math.abs(k.dx - best.dx) <= 1 && k.dy < best.dy - 1))) best = k;
+  }
+  if (best === base) return null;
+  // 行が決まったら、その行の真ん中で取り直す(行の端ぎりぎりの点は、行は合っていても行末を返すことがある)
+  const mid = probe((best.s.l + best.s.r) / 2);
+  return mid && mid.dx <= best.dx + 0.5 ? mid : best;
+}
+// 置き直し。WebKit がカーソルを置いたあとに呼ぶ。範囲選択になっていれば何もしない
+function applyLineCaret(el, x, y) {
+  const sel = getSelection();
+  if (document.activeElement !== el || !sel.isCollapsed) return;
+  const fix = nearestLineCaret(el, x, y);
+  if (!fix) return;
+  const n = fix.c.startContainer, o = fix.c.startOffset;
+  if (fix.atLineEnd) {
+    // 折り返しの境目: そのまま置くと次の行の先頭に出るので、1 字手前から「行末へ」動かして前の行の末尾に置く
+    sel.collapse(n, o - 1);
+    sel.modify('move', 'forward', 'lineboundary');
+  } else {
+    sel.collapse(n, o);
+  }
+}
+// 折り返しの境目(同じ位置が「前の行の末尾」と「次の行の先頭」の 2 か所に当たる)に置かれたとき、クリックに近いほうを
+// 自前のカーソル(updateVCaret)に伝える。WebKit もクリックした側の行にカーソルを出すが、どちら側かは JS から読めない
+function markLineEnd(el, x) {
+  const sel = getSelection(), n = sel.anchorNode, o = sel.anchorOffset;
+  vcaretUp = null;
+  if (document.activeElement === el && sel.isCollapsed && n && n.nodeType === Node.TEXT_NODE && o > 0 && o < n.length) {
+    const r = document.createRange();
+    const rect = (i) => { r.setStart(n, i); r.setEnd(n, i + 1); return r.getBoundingClientRect(); };
+    const a = rect(o - 1), b = rect(o);
+    const d = (q) => (x < q.left ? q.left - x : x > q.right ? x - q.right : 0);
+    if (a.width && b.width && Math.abs(a.left - b.left) > 1 && d(a) < d(b)) vcaretUp = { n, o };
+  }
+  scheduleVCaret();
+}
+// 本文(箱の編集中 / 集中モード)の単純なクリックだけが対象。ダブルクリックや Shift クリックには手を出さない。
+// ボタンを押したときと離したときの 2 回見る: 押している間に手が 1〜2px 動くと WebKit が元の位置へ戻すため。
+// ドラッグの範囲選択は WebKit のまま(始点は置き直さない)
+let lineCaretEl = null;
+addEventListener('mousedown', (e) => {
+  lineCaretEl = null;
+  if (e.button !== 0 || e.detail !== 1 || e.shiftKey || e.metaKey || e.ctrlKey || e.altKey) return;
+  const el = e.target.closest?.('[contenteditable="true"]');
+  if (!el || (el !== focusContent && !el.classList.contains('content'))) return;
+  lineCaretEl = el;
+  const { clientX: x, clientY: y } = e;
+  setTimeout(() => { applyLineCaret(el, x, y); markLineEnd(el, x); }, 0);
+});
+addEventListener('mouseup', (e) => {
+  const el = lineCaretEl;
+  lineCaretEl = null;
+  if (!el || e.button !== 0) return;
+  const { clientX: x, clientY: y } = e;
+  setTimeout(() => { applyLineCaret(el, x, y); markLineEnd(el, x); }, 0);
+});
+
+// ================= 縦書きのカーソルを自前で描く(WebKit) =================
+// WebKit は縦書きの 2 行目以降で、点滅するカーソルを本来より下に描くことがある(その行が何行目かに比例した下限がかかる。
+// 文字の入る位置は正しく、線の描画だけがずれる。WebKit Bug 283620 / 310592、macOS 26.6 で確認)。
+// クリックした場所と線の出る場所が合わなくなるので、縦書きの本文では標準のカーソルを透明にし(styles.css の html.vcaret)、
+// 選択位置の前後の文字の箱から求めた場所に自前の線を描く。線は本文と同じ入れ物(集中モードはスクロール領域、
+// キャンバスは箱)に入れるので、スクロールや拡大縮小にはそのまま付いていく。
+const VCARET = /AppleWebKit/.test(navigator.userAgent) && !/Chrom(e|ium)|Edg\//.test(navigator.userAgent);
+const vcaretEl = document.createElement('div');
+vcaretEl.id = 'vcaret';
+let vcaretUp = null;   // 折り返しの境目を「前の行の末尾」に見せる位置 { n, o }(クリックの補正が置いたときだけ)
+let vcaretKey = '', vcaretTimer = 0, vcaretTick = 0;
+if (VCARET) document.documentElement.classList.add('vcaret');
+
+// 選択位置(n, o)が画面のどこか。{ l, w, y } = 行の左端・行の幅・線の高さ(画面座標)
+function vcaretSpot(el, n, o) {
+  const r = document.createRange();
+  const rect = (a, i) => { r.setStart(a, i); r.setEnd(a, i + 1); const q = r.getBoundingClientRect(); return q.width ? q : null; };
+  const skip = (c, back) => { while (c && c.nodeType === Node.TEXT_NODE && !c.length) c = back ? c.previousSibling : c.nextSibling; return c; };
+  for (let guard = 0; guard < 40; guard++) {
+    if (n.nodeType === Node.TEXT_NODE) {
+      const up = vcaretUp && vcaretUp.n === n && vcaretUp.o === o && o > 0;
+      const next = o < n.length ? rect(n, o) : null, prev = o > 0 && n.data[o - 1] !== '\n' ? rect(n, o - 1) : null;
+      if (next && !(up && prev)) return { l: next.left, w: next.width, y: next.top };
+      if (prev) return { l: prev.left, w: prev.width, y: prev.bottom };
+      if (n.length) return null;
+      o = Array.prototype.indexOf.call(n.parentNode.childNodes, n); n = n.parentNode; // 空の文字ノード
+      continue;
+    }
+    const next = skip(n.childNodes[o], false);
+    if (next) {
+      if (next.nodeName === 'BR') { const q = next.getBoundingClientRect(); return { l: q.left, w: q.width, y: q.top }; }
+      n = next; o = 0; continue;
+    }
+    const prev = skip(n.childNodes[o - 1], true);
+    if (prev) {
+      if (prev.nodeName === 'BR') { const q = prev.getBoundingClientRect(); return { l: q.left, w: q.width, y: q.top }; }
+      n = prev; o = prev.nodeType === Node.TEXT_NODE ? prev.length : prev.childNodes.length; continue;
+    }
+    // 中身のない本文: 1 行目の頭
+    const q = n.getBoundingClientRect(), cs = getComputedStyle(n);
+    const k = n.offsetHeight ? q.height / n.offsetHeight : 1;
+    const w = parseFloat(cs.fontSize) * 1.42 * k, lh = (parseFloat(cs.lineHeight) || w / k) * k;
+    return { l: q.right - (parseFloat(cs.paddingRight) + parseFloat(cs.borderRightWidth)) * k - (lh + w) / 2, w, y: q.top + (parseFloat(cs.paddingTop) + parseFloat(cs.borderTopWidth)) * k };
+  }
+  return null;
+}
+function updateVCaret() {
+  vcaretTimer = 0;
+  const hide = (keepTick) => { if (vcaretKey) { vcaretEl.style.display = 'none'; vcaretKey = ''; } if (!keepTick) { clearInterval(vcaretTick); vcaretTick = 0; } };
+  const el = document.activeElement, sel = getSelection();
+  if (!el || !el.isContentEditable || (el !== focusContent && !el.classList.contains('content')) || !document.hasFocus()) return hide();
+  if (!vcaretTick) vcaretTick = setInterval(scheduleVCaret, 500); // 縦横の切り替えや字の大きさの変更など、合図のない変化を拾う
+  const cs = getComputedStyle(el);
+  if (!cs.writingMode.startsWith('vertical')) return hide(true);
+  if (!sel.rangeCount || !sel.isCollapsed || !el.contains(sel.anchorNode)) return hide(true);
+  if (vcaretUp && (vcaretUp.n !== sel.anchorNode || vcaretUp.o !== sel.anchorOffset)) vcaretUp = null;
+  const s = vcaretSpot(el, sel.anchorNode, sel.anchorOffset);
+  const host = el === focusContent ? el.parentNode : el.closest('.box');
+  if (!s || !host) return hide(true);
+  const clip = el.getBoundingClientRect();
+  if (s.y < clip.top - 1 || s.y > clip.bottom + 1 || s.l + s.w < clip.left || s.l > clip.right) return hide(true); // 箱の中でスクロールして隠れた位置
+  const hr = host.getBoundingClientRect(), k = host.offsetWidth ? hr.width / host.offsetWidth : 1;
+  const x = (s.l - hr.left) / k - host.clientLeft + host.scrollLeft, y = (s.y - hr.top) / k - host.clientTop + host.scrollTop;
+  const key = [Math.round(x * 2), Math.round(y * 2), Math.round(s.w / k * 2), cs.color].join();
+  if (key === vcaretKey && vcaretEl.parentNode === host) return;
+  vcaretKey = key;
+  if (vcaretEl.parentNode !== host) host.appendChild(vcaretEl);
+  const st = vcaretEl.style;
+  st.left = x + 'px'; st.top = (y - 1) + 'px'; st.width = (s.w / k) + 'px'; st.background = cs.color;
+  st.display = 'block';
+  st.animation = 'none'; void vcaretEl.offsetWidth; st.animation = ''; // 動かした直後は点けたままにして、そこから点滅を始める
+}
+function scheduleVCaret() {
+  if (!VCARET || vcaretTimer) return;
+  vcaretTimer = setTimeout(updateVCaret, 0);
+}
+if (VCARET) {
+  document.addEventListener('selectionchange', scheduleVCaret);
+  for (const t of ['input', 'focusin', 'focusout', 'scroll', 'compositionupdate', 'compositionend']) addEventListener(t, scheduleVCaret, true);
+  for (const t of ['focus', 'blur', 'resize']) addEventListener(t, scheduleVCaret);
+  addEventListener('mousedown', () => { vcaretUp = null; }, true);
+  addEventListener('keydown', (e) => { if (!['Shift', 'Meta', 'Control', 'Alt', 'CapsLock'].includes(e.key)) vcaretUp = null; }, true);
+}
 
 // ================= 設定 =================
 const themeMq = matchMedia('(prefers-color-scheme: dark)');

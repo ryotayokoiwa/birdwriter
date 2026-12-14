@@ -2948,14 +2948,24 @@ function vcaretSpot(el, n, o) {
   }
   return null;
 }
+// いま縦書きの本文にカーソルがあるかを、アプリ本体に知らせる(macOS の日本語入力が変換候補の窓を縦書き用に置くため。
+// WebKit はこれを日本語入力に伝えない。src-tauri の mac_vertical_input)
+let vinputSent = null;
+function tellVerticalInput(on) {
+  if (!TAURI || !IS_MAC || on === vinputSent) return;
+  vinputSent = on;
+  TAURI.core.invoke('set_vertical_input', { vertical: on }).catch(() => {});
+}
 function updateVCaret() {
   vcaretTimer = 0;
   const hide = (keepTick) => { if (vcaretKey) { vcaretEl.style.display = 'none'; vcaretKey = ''; } if (!keepTick) { clearInterval(vcaretTick); vcaretTick = 0; } };
   const el = document.activeElement, sel = getSelection();
-  if (!el || !el.isContentEditable || (el !== focusContent && !el.classList.contains('content')) || !document.hasFocus()) return hide();
+  if (!el || !el.isContentEditable || (el !== focusContent && !el.classList.contains('content')) || !document.hasFocus()) { tellVerticalInput(false); return hide(); }
   if (!vcaretTick) vcaretTick = setInterval(scheduleVCaret, 500); // 縦横の切り替えや字の大きさの変更など、合図のない変化を拾う
   const cs = getComputedStyle(el);
-  if (!cs.writingMode.startsWith('vertical')) return hide(true);
+  const vertical = cs.writingMode.startsWith('vertical');
+  tellVerticalInput(vertical);
+  if (!vertical) return hide(true);
   if (!sel.rangeCount || !sel.isCollapsed || !el.contains(sel.anchorNode)) return hide(true);
   if (vcaretUp && (vcaretUp.n !== sel.anchorNode || vcaretUp.o !== sel.anchorOffset)) vcaretUp = null;
   const s = vcaretSpot(el, sel.anchorNode, sel.anchorOffset);
@@ -2978,12 +2988,97 @@ function scheduleVCaret() {
   if (!VCARET || vcaretTimer) return;
   vcaretTimer = setTimeout(updateVCaret, 0);
 }
+
+// ================= 縦書きの矢印キー(WebKit) =================
+// WebKit は縦書きでも矢印キーを横書きのまま解釈する(↓ で左隣の行へ、→ で行の中を下へ)。しかも行を移るとき、
+// 行の中の高さを保たない(macOS 26.6 で確認)。見た目どおりに動かす: ↑↓ = 行の中を 1 字、←→ = 隣の行の同じ高さ。
+// ⌥ は語 / 段落、⌘ は行の端 / 文書の端(横書きの対応を 90 度回したもの)。⇧ は範囲選択。変換中は日本語入力に任せる。
+let varrowGoal = null; // 行を続けて移るあいだ保つ高さ { n, o, y }(画面座標)
+// 位置(n, o)が出うる場所。折り返しの境目は「次の行の先頭」と「前の行の末尾」の 2 通り
+function vcaretSpots(el, n, o) {
+  const keep = vcaretUp;
+  vcaretUp = null; const a = vcaretSpot(el, n, o);
+  vcaretUp = { n, o }; const b = vcaretSpot(el, n, o);
+  vcaretUp = keep;
+  if (!a) return [];
+  return b && Math.abs(b.l - a.l) > 1 ? [{ ...a, up: false }, { ...b, up: true }] : [{ ...a, up: false }];
+}
+// 集中モード: カーソルのある行が見えるところまで横にスクロールする
+function revealVCaret(el, s) {
+  if (el !== focusContent || !s) return 0;
+  const sc = el.parentNode, q = sc.getBoundingClientRect(), m = 24;
+  const d = s.l < q.left + m ? s.l - (q.left + m) : s.l + s.w > q.right - m ? s.l + s.w - (q.right - m) : 0;
+  if (!d) return 0;
+  const before = sc.scrollLeft;
+  sc.scrollLeft += d;
+  return sc.scrollLeft - before;
+}
+// 処理したら true
+function verticalArrow(e) {
+  const d = { ArrowDown: ['forward', false], ArrowUp: ['backward', false], ArrowLeft: ['forward', true], ArrowRight: ['backward', true] }[e.key];
+  if (!d || e.isComposing || e.keyCode === 229 || e.ctrlKey) return false;
+  const el = document.activeElement;
+  if (!el || !el.isContentEditable || (el !== focusContent && !el.classList.contains('content'))) return false;
+  if (!getComputedStyle(el).writingMode.startsWith('vertical')) return false;
+  const sel = getSelection();
+  if (!sel.rangeCount || !el.contains(sel.focusNode)) return false;
+  e.preventDefault();
+  const [dir, line] = d, alter = e.shiftKey ? 'extend' : 'move';
+  const goal = varrowGoal;
+  varrowGoal = null;
+  const from = vcaretSpot(el, sel.focusNode, sel.focusOffset); // vcaretUp を消す前に(いま見えている側の行)
+  vcaretUp = null;
+  // 折り返しの境目に置く。up = 前の行の末尾に見せる
+  const place = (n, o, up) => {
+    if (alter === 'extend') { sel.extend(n, o); return; }
+    if (up && n.nodeType === Node.TEXT_NODE && o > 0) {
+      sel.collapse(n, o - 1);
+      sel.modify('move', 'forward', 'lineboundary');
+      vcaretUp = { n: sel.focusNode, o: sel.focusOffset };
+    } else sel.collapse(n, o);
+  };
+  if (!line) {
+    sel.modify(alter, dir, e.metaKey ? 'lineboundary' : e.altKey ? 'word' : 'character');
+    // ⌘↓ で折り返した行の末尾に来たら、次の行の先頭ではなく、その行の末尾に線を出す
+    if (e.metaKey && dir === 'forward' && sel.isCollapsed && vcaretSpots(el, sel.focusNode, sel.focusOffset).length === 2) vcaretUp = { n: sel.focusNode, o: sel.focusOffset };
+  } else if (e.metaKey) {
+    sel.modify(alter, dir, 'documentboundary');
+  } else if (e.altKey) {
+    const n0 = sel.focusNode, o0 = sel.focusOffset;
+    sel.modify(alter, dir, 'paragraphboundary');
+    if (sel.focusNode === n0 && sel.focusOffset === o0) { sel.modify(alter, dir, 'character'); sel.modify(alter, dir, 'paragraphboundary'); }
+  } else if (from) {
+    // 隣の行へ。行は WebKit に選ばせ、行の中の高さは自前で合わせる
+    const y = goal && goal.n === sel.focusNode && goal.o === sel.focusOffset ? goal.y : from.y;
+    sel.modify(alter, dir, 'line');
+    // 移った先の行(境目なら、元の行に近いほう)
+    let to = null;
+    for (const c of vcaretSpots(el, sel.focusNode, sel.focusOffset)) if (Math.abs(c.l - from.l) > 1 && (!to || Math.abs(c.l - from.l) < Math.abs(to.l - from.l))) to = c;
+    if (to) {
+      to.l -= revealVCaret(el, to);
+      const k = el.offsetHeight ? el.getBoundingClientRect().height / el.offsetHeight : 1;
+      const c = document.caretRangeFromPoint(to.l + to.w / 2, y + 2 * k);
+      const hit = c && el.contains(c.startContainer) ? vcaretSpots(el, c.startContainer, c.startOffset).find(h => Math.abs(h.l - to.l) <= 1) : null;
+      if (hit) place(c.startContainer, c.startOffset, hit.up);
+      else if (to.up && alter === 'move') place(sel.focusNode, sel.focusOffset, true);
+      varrowGoal = { n: sel.focusNode, o: sel.focusOffset, y };
+    }
+  } else {
+    sel.modify(alter, dir, 'line');
+  }
+  if (sel.isCollapsed) revealVCaret(el, vcaretSpot(el, sel.focusNode, sel.focusOffset));
+  scheduleVCaret();
+  return true;
+}
+
 if (VCARET) {
+  tellVerticalInput(false);
   document.addEventListener('selectionchange', scheduleVCaret);
   for (const t of ['input', 'focusin', 'focusout', 'scroll', 'compositionupdate', 'compositionend']) addEventListener(t, scheduleVCaret, true);
   for (const t of ['focus', 'blur', 'resize']) addEventListener(t, scheduleVCaret);
   addEventListener('mousedown', () => { vcaretUp = null; }, true);
-  addEventListener('keydown', (e) => { if (!['Shift', 'Meta', 'Control', 'Alt', 'CapsLock'].includes(e.key)) vcaretUp = null; }, true);
+  addEventListener('keydown', (e) => { if (verticalArrow(e)) return; if (!['Shift', 'Meta', 'Control', 'Alt', 'CapsLock'].includes(e.key)) { vcaretUp = null; varrowGoal = null; } }, true);
+  addEventListener('mousedown', () => { varrowGoal = null; }, true);
 }
 
 // ================= 設定 =================

@@ -90,13 +90,14 @@
 
   <ol>
     <li>Paste the guide into your AI assistant.</li>
-    <li>Give it your <code>.bwt</code> file (in Bird Writer: <strong>Save As…</strong>, ⌘⇧S / Ctrl+Shift+S).</li>
-    <li>Bring the edited file back in with <strong>Open project…</strong> (⌘O / Ctrl+O).</li>
+    <li>Put your <code>.bwt</code> file where the assistant can reach it (in Bird Writer: <strong>Save As…</strong>, ⌘⇧S / Ctrl+Shift+S).</li>
+    <li>Close that window, or quit Bird Writer, then give the file to the assistant.</li>
+    <li>When the assistant is done, open the file again with <strong>Open project…</strong> (⌘O / Ctrl+O).</li>
   </ol>
 
-  <p>While the assistant is working on the file, don't press ⌘S in Bird Writer — it would overwrite
-     the assistant's edits. Opening a project always backs up the previous state first, so mistakes
-     can be undone.</p>
+  <p>Keep the file's window closed while the assistant is working on it. An open window saves
+     into its file automatically, and that would overwrite the assistant's edits. Bird Writer keeps
+     generation backups of each file, so a mistake can still be recovered.</p>
 
   <div class="guide">
     <button class="copy" data-target="g-en">Copy</button>
@@ -110,7 +111,7 @@ Instead of one long document, the manuscript lives as **text boxes scattered acr
 
 - **A box's x/y position is the author's thinking made visible.** Boxes placed near each other are related; distance is deliberate. It is not necessarily chronological order.
 - **conns** are lines showing relationships between boxes. **link** jumps to another board or box.
-- **color** is a label whose meaning the author defines (progress, POV character, plot line...).
+- **color** is left over from a label feature the app no longer has. It is not displayed. Keep whatever value a box already has, and use "none" for new boxes.
 - **vert: true** means vertical writing (for Japanese).
 
 ## The file is JSON with this shape
@@ -130,10 +131,10 @@ Instead of one long document, the manuscript lives as **text boxes scattered acr
           "type": "text",
           "x": 100, "y": 80,
           "w": 260, "h": 180,
-          "text": "The text. Newlines are \n.",
-          "title": "I. Daybreak",
+          "text": "I. Daybreak\nThe text. Newlines are \\n.",
+          "title": "",
           "vert": false,
-          "color": "sky",
+          "color": "none",
           "link": null
         },
         {
@@ -156,8 +157,8 @@ Instead of one long document, the manuscript lives as **text boxes scattered acr
 ```
 
 - `type` is "text" or "image". An image box has a `src` field holding a huge base64 data URI — **never modify, reformat, or drop it**.
-- `title` is an optional heading (empty string = none).
-- `color` is one of "none" | "sky" | "coral" | "mint" | "lemon".
+- `title` is no longer used by the app. Leave it as an empty string. If a box needs a heading, write it as the first line of `text`.
+- `color` is no longer used by the app. Do not change existing values; write "none" for new boxes.
 - `link` is null, a board id (number), or {"board": id, "box": id}.
 
 ## Editing rules
@@ -167,17 +168,20 @@ Instead of one long document, the manuscript lives as **text boxes scattered acr
 - **Deleting a box**: remove it from `boxes`, and also remove any `conns` entry containing its id and any `link` pointing at it.
 - **Do not move or resize existing boxes.** The layout is the author's map of their own thinking.
 - Respect the granularity: **one box ≈ one scene or fragment.** Don't merge or split without being asked (suggesting is fine).
-- Don't reassign `color` meanings by guessing. Use "none" for new boxes.
+- Leave `color` values as they are (the field is no longer used). Use "none" for new boxes.
 - Do not edit `settings`, `view`, or `cur`.
 - **Output must be valid JSON** (no comments, no trailing commas). A file with an empty `boards` array will be rejected by the app.
 
 ## Safe workflow
 
-1. In Bird Writer: **Save As… (⌘⇧S / Ctrl+Shift+S)** to a place you can reach, e.g. ~/Documents/mynovel.bwt
-2. You edit that file and save it as valid JSON.
-3. In Bird Writer: **Open project… (⌘O / Ctrl+O)** and choose the file.
+Each Bird Writer window is one .bwt file, and the window **auto-saves into that file** while it is open.
 
-⚠️ **While you are editing the file, I must not press ⌘S in Bird Writer** — it would overwrite your changes. Opening the edited file automatically backs up the previous state first, so mistakes can be recovered.
+1. In Bird Writer: **Save As… (⌘⇧S / Ctrl+Shift+S)** to a place you can reach, e.g. ~/Documents/mynovel.bwt — from then on that window auto-saves there.
+2. **I close that window** (or quit Bird Writer) before handing the file to you, and keep it closed while you edit.
+3. You edit the file and save it as valid JSON.
+4. I open it again with **Open project… (⌘O / Ctrl+O)** or from Recent Projects (it opens in its own window).
+
+⚠️ **While you are editing the file, its window must stay closed** — an open window would auto-save over your changes. The app keeps generation backups of each file, so a mistake can still be recovered.
 
 If I only want you to read the manuscript, exporting to .txt from the app (⌘E / Ctrl+E) is simpler — but layout information is lost.</pre>
   </div>
@@ -203,13 +207,14 @@ If I only want you to read the manuscript, exporting to .txt from the app (⌘E 
 
   <ol>
     <li>下の説明を AI アシスタントに貼り付ける</li>
-    <li><code>.bwt</code> ファイルを渡す（Bird Writer の<strong>「別名で保存…」</strong>⌘⇧S / Ctrl+Shift+S）</li>
-    <li>編集後のファイルを<strong>「プロジェクトを開く…」</strong>（⌘O / Ctrl+O）で読み込む</li>
+    <li><code>.bwt</code> ファイルを、アシスタントが読める場所に置く（Bird Writer の<strong>「別名で保存…」</strong>⌘⇧S / Ctrl+Shift+S）</li>
+    <li>そのウィンドウを閉じて（またはアプリを終了して）から、ファイルを渡す</li>
+    <li>編集が終わったら、<strong>「プロジェクトを開く…」</strong>（⌘O / Ctrl+O）で開き直す</li>
   </ol>
 
-  <p>アシスタントがファイルを編集している間は、Bird Writer で ⌘S（上書き保存）を押さないでください
-     — アシスタントの編集が消えてしまいます。読み込み時は直前の状態が自動でバックアップされるので、
-     失敗しても元に戻せます。</p>
+  <p>アシスタントがファイルを編集している間は、そのファイルのウィンドウを閉じておいてください。
+     開いたままだと、自動保存がアシスタントの編集を上書きしてしまいます。
+     アプリはファイルごとに世代バックアップを残しているので、失敗しても元に戻せます。</p>
 
   <div class="guide">
     <button class="copy" data-target="g-ja">コピー</button>
@@ -223,7 +228,7 @@ If I only want you to read the manuscript, exporting to .txt from the app (⌘E 
 
 - **ボックスの x / y は作者の思考の配置そのものです。** 近くに置かれたものは関係が近く、離れているのは意図的です。時系列順とは限りません。
 - **conns** はボックス間の関係を示す線、**link** は別ボード/別ボックスへのジャンプです。
-- **color** は作者が意味を決める色ラベルです（進捗、視点人物、プロットラインなど）。
+- **color** は、以前あった印（ラベル）機能の名残の項目です。いまのアプリでは表示されません。既にある値はそのままにし、新しい箱には "none" を入れてください。
 - **vert: true** は縦書きです。
 
 ## ファイルは次の形の JSON です
@@ -243,10 +248,10 @@ If I only want you to read the manuscript, exporting to .txt from the app (⌘E 
           "type": "text",
           "x": 100, "y": 80,
           "w": 260, "h": 180,
-          "text": "本文。改行は \n。",
-          "title": "一 夜明け",
+          "text": "一 夜明け\n本文。改行は \\n。",
+          "title": "",
           "vert": false,
-          "color": "sky",
+          "color": "none",
           "link": null
         },
         {
@@ -269,8 +274,8 @@ If I only want you to read the manuscript, exporting to .txt from the app (⌘E 
 ```
 
 - `type` は "text" か "image"。画像ボックスには巨大な base64 の `src` があります — **絶対に変更・整形・削除しないでください**。
-- `title` は任意の見出し（空文字 = 無し）。
-- `color` は "none" | "sky" | "coral" | "mint" | "lemon" のいずれか。
+- `title` はいまのアプリでは使いません。空文字のままにしてください。見出しが要るときは `text` の 1 行目に書きます。
+- `color` はいまのアプリでは使いません。既にある値は変えず、新しい箱には "none" を入れる。
 - `link` は null / ボードid（数値）/ {"board": id, "box": id}。
 
 ## 編集ルール
@@ -280,17 +285,20 @@ If I only want you to read the manuscript, exporting to .txt from the app (⌘E 
 - **ボックスの削除**時は、その id を含む `conns` と、その id を指す `link` も一緒に消してください。
 - **既存ボックスの位置やサイズは動かさないでください。** 配置は作者の思考地図です。
 - 粒度を尊重してください: **1ボックス ≈ 1シーン / 1断章**。指示なく結合・分割しないでください（提案は歓迎です）。
-- 色ラベルの意味を推測で変えないでください。新規ボックスは "none" のままで。
+- `color` の値は変えないでください（いまは使われていない項目です）。新規ボックスは "none" のままで。
 - `settings` / `view` / `cur` は編集しないでください。
 - **出力は必ず妥当な JSON**（コメント・末尾カンマ不可）。`boards` が空だとアプリが読み込みを拒否します。
 
 ## 安全な進め方
 
-1. Bird Writer で **「別名で保存…」（⌘⇧S / Ctrl+Shift+S）** して、あなたがアクセスできる場所に置く（例: ~/Documents/作品名.bwt）
-2. あなたがそのファイルを編集し、妥当な JSON として保存する
-3. Bird Writer で **「プロジェクトを開く…」（⌘O / Ctrl+O）** から読み込む
+Bird Writer は1ウィンドウ＝1つの .bwt で、ウィンドウを開いている間は**そのファイルに自動保存**します。
 
-⚠️ **あなたが編集している間、私は Bird Writer で ⌘S（上書き保存）を押しません** — 押すとあなたの編集が消えてしまうためです。読み込み時は直前の状態が自動でバックアップされるので、失敗しても復元できます。
+1. Bird Writer で **「別名で保存…」（⌘⇧S / Ctrl+Shift+S）** して、あなたがアクセスできる場所に置く（例: ~/Documents/作品名.bwt）。以後そのウィンドウはそこへ自動保存します
+2. ファイルを渡す前に、**私はそのウィンドウを閉じます**（またはアプリを終了します）。あなたが編集している間は閉じたままにします
+3. あなたがそのファイルを編集し、妥当な JSON として保存する
+4. 私が **「プロジェクトを開く…」（⌘O / Ctrl+O）** か「最近使ったプロジェクト」から開き直す（そのファイルのウィンドウとして開きます）
+
+⚠️ **あなたが編集している間、そのファイルのウィンドウは閉じておきます** — 開いたままだと自動保存があなたの編集を上書きしてしまうためです。アプリはファイルごとに世代バックアップを残しているので、編集ミスがあっても復元できます。
 
 原稿を読んでもらうだけなら、アプリの「書き出し…（⌘E / Ctrl+E）」で .txt にする方が手軽です（ただしレイアウト情報は失われます）。</pre>
   </div>

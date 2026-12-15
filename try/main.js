@@ -4162,8 +4162,8 @@ function aiGuideText() {
           "type": "text",
           "x": 100, "y": 80,
           "w": 260, "h": 180,
-          "text": "本文。改行は \\\\n。",
-          "title": "一 夜明け",
+          "text": "一 夜明け\\n本文。改行は \\\\n。",
+          "title": "",
           "vert": false,
           "color": "none",
           "link": null
@@ -4206,7 +4206,7 @@ ${SCHEMA}
 \`\`\`
 
 - \`type\` is "text" or "image". An image box has a \`src\` field holding a huge base64 data URI — **never modify, reformat, or drop it**.
-- \`title\` is an optional heading (empty string = none).
+- \`title\` is no longer used by the app. Leave it as an empty string. If a box needs a heading, write it as the first line of \`text\`.
 - \`color\` is no longer used by the app. Do not change existing values; write "none" for new boxes.
 - \`link\` is null, a board id (number), or {"board": id, "box": id}.
 
@@ -4254,7 +4254,7 @@ ${SCHEMA}
 \`\`\`
 
 - \`type\` は "text" か "image"。画像ボックスには巨大な base64 の \`src\` があります — **絶対に変更・整形・削除しないでください**。
-- \`title\` は任意の見出し（空文字 = 無し）。
+- \`title\` はいまのアプリでは使いません。空文字のままにしてください。見出しが要るときは \`text\` の 1 行目に書きます。
 - \`color\` はいまのアプリでは使いません。既にある値は変えず、新しい箱には "none" を入れる。
 - \`link\` は null / ボードid（数値）/ {"board": id, "box": id}。
 
